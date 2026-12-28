@@ -1,9 +1,11 @@
 import os
 import feedparser
 import requests
+from deep_translator import GoogleTranslator
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
+translator = GoogleTranslator(source="auto", target="ko")
 
 FEEDS = {
     "🇹🇷 터키 뉴스 (10건)": [
@@ -19,6 +21,12 @@ FEEDS = {
     ],
 }
 
+def translate_ko(text):
+    try:
+        return translator.translate(text)
+    except Exception:
+        return text
+
 def fetch_headlines(urls, limit=10):
     items = []
     seen = set()
@@ -31,7 +39,8 @@ def fetch_headlines(urls, limit=10):
             if not title or title in seen:
                 continue
             seen.add(title)
-            items.append((title, link, source_name))
+            ko_title = translate_ko(title)
+            items.append((ko_title, link, source_name))
             if len(items) >= limit:
                 return items
     return items
@@ -50,7 +59,6 @@ def send_telegram_message(text):
         res.raise_for_status()
 
 def main():
-    print(f"연결 테스트 - CHAT_ID 길이: {len(CHAT_ID)}, 토큰 길이: {len(BOT_TOKEN)}")
     for section, urls in FEEDS.items():
         articles = fetch_headlines(urls, limit=10)
         lines = [f"<b>{section}</b>\n"]
