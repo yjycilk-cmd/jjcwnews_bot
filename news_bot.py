@@ -63,3 +63,17 @@ def fetch_meta_description(url):
         html = res.text
         m = re.search(
             r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']',
+            html,
+            re.IGNORECASE,
+        )
+        if not m:
+            m = re.search(
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property=["\']og:description["\']|name=["\']description["\'])',
+                html,
+                re.IGNORECASE,
+            )
+        if m:
+            return clean_html(m.group(1))
+    except Exception:
+        pass
+    return ""
