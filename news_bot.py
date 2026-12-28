@@ -2,10 +2,9 @@ import os
 import feedparser
 import requests
 
-BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
 
-# 터키, 중동, 경제 RSS 피드 주소 (필요하면 얼마든지 추가/교체 가능)
 FEEDS = {
     "🇹🇷 터키 뉴스 (10건)": [
         "https://www.dailysabah.com/rssFeed/turkey",
@@ -46,19 +45,24 @@ def send_telegram_message(text):
         "disable_web_page_preview": True,
     }
     res = requests.post(url, json=payload, timeout=15)
-    res.raise_for_status()
+    if not res.ok:
+        print(f"텔레그램 에러 상세 응답: {res.status_code} / {res.text}")
+        res.raise_for_status()
 
 def main():
-    # 텔레그램은 한 메시지에 4096자 제한이 있어 섹션별로 나눠서 보냅니다.
+    print(f"연결 테스트 - CHAT_ID 길이: {len(CHAT_ID)}, 토큰 길이: {len(BOT_TOKEN)}")
     for section, urls in FEEDS.items():
         articles = fetch_headlines(urls, limit=10)
         lines = [f"<b>{section}</b>\n"]
-        for i, (title, link, source) in enumerate(articles, 1):
-            # HTML 특수문자 충돌 방지
-            safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            lines.append(f"{i}. <a href=\"{link}\">{safe_title}</a> <i>({source})</i>")
+        if not articles:
+            lines.append("가져온 기사가 없습니다.")
+        else:
+            for i, (title, link, source) in enumerate(articles, 1):
+                safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                lines.append(f"{i}. <a href=\"{link}\">{safe_title}</a> <i>({source})</i>")
         message = "\n".join(lines)
         send_telegram_message(message)
+        print(f"{section} 전송 완료!")
 
 if __name__ == "__main__":
     main()
