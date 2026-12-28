@@ -25,6 +25,6 @@ jobs:
 
       - name: Run news bot
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.JW_NEWS }}
+          TELEGRAM_CHAT_ID: ${{ secrets.JW_NEWS_CHAT }}
         run: python news_bot.py
