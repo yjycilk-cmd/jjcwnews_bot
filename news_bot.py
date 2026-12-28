@@ -82,9 +82,20 @@ def escape_html(text):
 def fetch_headlines(urls, limit=10):
     items = []
     seen = set()
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
     for url in urls:
-        feed = feedparser.parse(url)
+        try:
+            res = requests.get(url, headers=headers, timeout=10)
+            res.raise_for_status()
+            feed = feedparser.parse(res.content)
+        except Exception as e:
+            print(f"[RSS 접속 실패] {url} -> {e}")
+            continue
+
         source_name = feed.feed.get("title", "News").split("-")[0].strip()
+        print(f"[RSS 수집] {url} -> {len(feed.entries)}건")
+
         for entry in feed.entries:
             title = entry.get("title", "").strip()
             link = entry.get("link", "").strip()
@@ -105,6 +116,7 @@ def fetch_headlines(urls, limit=10):
             if len(items) >= limit:
                 return items
     return items
+
 
 def translate_batch_with_gemini(articles):
     if not articles:
