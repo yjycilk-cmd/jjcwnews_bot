@@ -1,11 +1,16 @@
 import os
 import re
-import time
+import json
 import feedparser
 import requests
+from google import genai
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+MODEL_ID = "gemini-3.8-flash"  # 2026년 기준 무료 티어 지원 Flash 모델
 
 FEEDS = {
     "🇹🇷 터키 뉴스 (10건)": [
@@ -27,14 +32,12 @@ def clean_html(text):
     return " ".join(clean.split()).strip()
 
 def fetch_meta_description(url):
-    """RSS에 요약이 비어 있을 때 기사 페이지의 요약 메타 태그를 가져옴"""
     try:
         headers = {"User-Agent": "Mozilla/5.0"}
         res = requests.get(url, headers=headers, timeout=8)
         if not res.ok:
             return ""
         html = res.text
-        # og:description 또는 name="description" 추출
         m = re.search(
             r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']',
             html,
@@ -52,45 +55,8 @@ def fetch_meta_description(url):
         pass
     return ""
 
-def translate_ko(text):
-    if not text:
-        return ""
-    short_text = text[:300]
-
-    try:
-        url = "https://translate.googleapis.com/translate_a/single"
-        params = {
-            "client": "gtx",
-            "sl": "auto",
-            "tl": "ko",
-            "dt": "t",
-            "q": short_text,
-        }
-        headers = {"User-Agent": "Mozilla/5.0"}
-        res = requests.get(url, params=params, headers=headers, timeout=10)
-        if res.ok:
-            data = res.json()
-            translated = "".join(part[0] for part in data[0] if part[0])
-            if translated:
-                return translated
-    except Exception as e:
-        print(f"[구글 번역 에러] {e}")
-
-    try:
-        mm_url = "https://api.mymemory.translated.net/get"
-        mm_params = {"q": short_text, "langpair": "en|ko"}
-        res = requests.get(mm_url, params=mm_params, timeout=10)
-        if res.ok:
-            translated = res.json().get("responseData", {}).get("translatedText", "")
-            if translated:
-                return translated
-    except Exception as e:
-        print(f"[MyMemory 번역 에러] {e}")
-
-    return short_text
-
 def escape_html(text):
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 def fetch_headlines(urls, limit=10):
     items = []
@@ -106,18 +72,50 @@ def fetch_headlines(urls, limit=10):
             seen.add(title)
 
             raw_summary = clean_html(entry.get("summary") or entry.get("description") or "")
-            # RSS에 요약이 없으면 기사 페이지에서 직접 요약 추출
             if not raw_summary and link:
                 raw_summary = fetch_meta_description(link)
 
-            ko_title = translate_ko(title)
-            ko_summary = translate_ko(raw_summary) if raw_summary else ""
-            time.sleep(0.3)
-
-            items.append((ko_title, ko_summary, link, source_name))
+            items.append({
+                "title": title,
+                "summary": raw_summary[:300],
+                "link": link,
+                "source": source_name,
+            })
             if len(items) >= limit:
                 return items
     return items
+
+def translate_batch_with_gemini(articles):
+    """기사 목록을 Gemini에 한 번에 보내 자연스러운 한국어로 번역·요약"""
+    if not articles:
+        return []
+
+    prompt = (
+        "아래 뉴스 기사 목록(title, summary)을 한국어 뉴스 브리핑 스타일로 자연스럽게 번역하고 핵심만 1~2문장으로 간결하게 요약해 줘.\n"
+        "반드시 입력과 동일한 순서의 JSON 배열로만 응답하고, 각 객체는 'title'과 'summary' 키만 가져야 해.\n"
+        "설명이나 마크다운 코드블록 없이 순수 JSON만 출력해.\n\n"
+        + json.dumps(
+            [{"title": a["title"], "summary": a["summary"]} for a in articles],
+            ensure_ascii=False,
+        )
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=MODEL_ID,
+            contents=prompt,
+        )
+        raw_text = response.text.strip()
+        # 혹시 ```json ... ``` 코드블록이 섞여 나오면 제거
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
+        parsed = json.loads(raw_text)
+        if isinstance(parsed, list) and len(parsed) == len(articles):
+            return parsed
+    except Exception as e:
+        print(f"[Gemini 번역 에러] {e}")
+
+    # 실패 시 원문 반환
+    return [{"title": a["title"], "summary": a["summary"]} for a in articles]
 
 def send_telegram_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -135,11 +133,14 @@ def send_telegram_message(text):
 def main():
     for section, urls in FEEDS.items():
         articles = fetch_headlines(urls, limit=10)
-        chunk = f"<b>{section}</b>\n\n"
+        translated_list = translate_batch_with_gemini(articles)
 
-        for i, (title, summary, link, source) in enumerate(articles, 1):
-            safe_title = escape_html(title)
-            safe_summary = escape_html(summary)
+        chunk = f"<b>{section}</b>\n\n"
+        for i, (orig, tr) in enumerate(zip(articles, translated_list), 1):
+            safe_title = escape_html(tr.get("title") or orig["title"])
+            safe_summary = escape_html(tr.get("summary") or "")
+            link = orig["link"]
+            source = orig["source"]
 
             entry_text = f"<b>{i}. <a href=\"{link}\">{safe_title}</a></b> <i>({source})</i>\n"
             if safe_summary:
