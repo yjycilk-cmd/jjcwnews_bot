@@ -1,0 +1,28 @@
+name: Daily Turkey & Middle East News
+
+on:
+  schedule:
+    # UTC 05:00 = 이스탄불(UTC+3) 오전 08:00
+    - cron: '0 5 * * *'
+  workflow_dispatch: # 언제든 직접 버튼 눌러서 테스트 가능
+
+jobs:
+  send-news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install feedparser requests
+
+      - name: Run news bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python news_bot.py
