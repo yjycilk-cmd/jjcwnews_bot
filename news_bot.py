@@ -181,7 +181,7 @@ def curate_and_translate_bilingual(candidates, pick_count=10):
 
 
 def send_telegram_message(text):
-        url = "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage"
+    url = "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage"
     payload = {
         "chat_id": CHAT_ID,
         "text": text,
