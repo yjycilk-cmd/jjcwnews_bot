@@ -26,12 +26,37 @@ def clean_html(text):
     clean = re.sub(r"<[^>]+>", "", text or "")
     return " ".join(clean.split()).strip()
 
+def fetch_meta_description(url):
+    """RSS에 요약이 비어 있을 때 기사 페이지의 요약 메타 태그를 가져옴"""
+    try:
+        headers = {"User-Agent": "Mozilla/5.0"}
+        res = requests.get(url, headers=headers, timeout=8)
+        if not res.ok:
+            return ""
+        html = res.text
+        # og:description 또는 name="description" 추출
+        m = re.search(
+            r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']',
+            html,
+            re.IGNORECASE,
+        )
+        if not m:
+            m = re.search(
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property=["\']og:description["\']|name=["\']description["\'])',
+                html,
+                re.IGNORECASE,
+            )
+        if m:
+            return clean_html(m.group(1))
+    except Exception:
+        pass
+    return ""
+
 def translate_ko(text):
     if not text:
         return ""
     short_text = text[:300]
 
-    # 1차 시도: Google Translate GTX API (가장 자연스럽고 빠름)
     try:
         url = "https://translate.googleapis.com/translate_a/single"
         params = {
@@ -48,12 +73,9 @@ def translate_ko(text):
             translated = "".join(part[0] for part in data[0] if part[0])
             if translated:
                 return translated
-        else:
-            print(f"[구글 번역 실패] 상태코드: {res.status_code}")
     except Exception as e:
         print(f"[구글 번역 에러] {e}")
 
-    # 2차 시도: MyMemory 무료 번역 API (구글이 막혔을 때 백업)
     try:
         mm_url = "https://api.mymemory.translated.net/get"
         mm_params = {"q": short_text, "langpair": "en|ko"}
@@ -84,9 +106,13 @@ def fetch_headlines(urls, limit=10):
             seen.add(title)
 
             raw_summary = clean_html(entry.get("summary") or entry.get("description") or "")
+            # RSS에 요약이 없으면 기사 페이지에서 직접 요약 추출
+            if not raw_summary and link:
+                raw_summary = fetch_meta_description(link)
+
             ko_title = translate_ko(title)
             ko_summary = translate_ko(raw_summary) if raw_summary else ""
-            time.sleep(0.3)  # 차단 방지용 짧은 대기
+            time.sleep(0.3)
 
             items.append((ko_title, ko_summary, link, source_name))
             if len(items) >= limit:
