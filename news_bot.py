@@ -3,6 +3,7 @@ import re
 import json
 import feedparser
 import requests
+import time
 from google import genai
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
@@ -119,20 +120,24 @@ def translate_batch_with_gemini(articles):
         )
     )
 
-    try:
-        response = client.models.generate_content(
-            model=MODEL_ID,
-            contents=prompt,
-        )
-        raw_text = response.text.strip()
-        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
-        parsed = json.loads(raw_text)
-        if isinstance(parsed, list) and len(parsed) == len(articles):
-            return parsed
-    except Exception as e:
-        print(f"[Gemini 번역 에러] {e}")
+    for attempt in range(3):
+        try:
+            response = client.models.generate_content(
+                model=MODEL_ID,
+                contents=prompt,
+            )
+            raw_text = response.text.strip()
+            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, list) and len(parsed) == len(articles):
+                return parsed
+        except Exception as e:
+            print(f"[Gemini 번역 에러 ({attempt + 1}/3)] {e}")
+            if attempt < 2:
+                time.sleep(5)  # 서버 혼잡 시 5초 대기 후 재시도
 
     return [{"title": a["title"], "summary": a["summary"]} for a in articles]
+
 
 def send_telegram_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
